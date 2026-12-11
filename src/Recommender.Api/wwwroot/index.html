@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recommendations in .NET</title>
+<style>
+  :root { --ink: #14213d; --soft: #5b6478; --line: #e3e6ee; --accent: #f5b301; --paper: #fbfaf6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: var(--soft); max-width: 68ch; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 20px 0; }
+  label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+  input, select { font: inherit; padding: 8px 10px; border: 1px solid #b9bfcc; border-radius: 6px; background: #fff; color: var(--ink); width: 130px; }
+  button { font: inherit; font-weight: 600; padding: 9px 16px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; }
+  button.light { background: #fff; color: var(--ink); border: 1px solid #b9bfcc; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 720px) { .cols { grid-template-columns: 1fr; } }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 15px; }
+  th { text-align: left; font-size: 13px; color: var(--soft); font-weight: 600; }
+  th, td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
+  td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .match { background: #fff6d6; }
+  .note { font-size: 14px; margin-top: 10px; }
+  .taste { background: var(--ink); color: #fff; border-radius: 10px; padding: 14px 18px; margin-bottom: 20px; }
+  .taste b { color: var(--accent); }
+  #status { font-size: 14px; color: var(--soft); min-height: 21px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Recommendations in .NET</h1>
+  <p>Pick a user. On the left is what they rated. On the right is what the model suggests next. The model learned only from ratings; nobody told it the genres.</p>
+
+  <form id="pick">
+    <label>User number (1 to 400)<input id="user" type="number" min="1" value="1" required></label>
+    <button>Show</button>
+    <button type="button" class="light" id="next">Next user</button>
+  </form>
+
+  <div class="taste" id="taste" hidden></div>
+
+  <div class="cols">
+    <section>
+      <h2>What this user rated</h2>
+      <table><thead><tr><th>Movie</th><th>Genre</th><th>Rating</th></tr></thead><tbody id="history"></tbody></table>
+    </section>
+    <section>
+      <h2>Recommended next</h2>
+      <table><thead><tr><th>Movie</th><th>Genre</th><th>Predicted</th></tr></thead><tbody id="recs"></tbody></table>
+      <p class="note" id="source"></p>
+    </section>
+  </div>
+
+  <h2 style="margin-top:28px">Add a rating</h2>
+  <p>Rate a movie as this user (or as a new user number, like 9001), then retrain to see the list change.</p>
+  <form id="rate">
+    <label>Movie<select id="movie" style="width:260px"></select></label>
+    <label>Rating<select id="score"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
+    <button>Save rating</button>
+    <button type="button" class="light" id="retrain">Retrain model</button>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const cell = text => { const td = document.createElement('td'); td.textContent = text; return td; };
+const fill = (body, rows, loves) => {
+  body.replaceChildren(...rows.map(r => {
+    const tr = document.createElement('tr');
+    if (loves.includes(r.genre)) tr.className = 'match';
+    tr.append(cell(r.title), cell(r.genre), cell(r.score.toFixed(1)));
+    return tr;
+  }));
+};
+
+async function show() {
+  const id = $('user').value;
+  const [user, recs] = await Promise.all([
+    fetch(`/api/users/${id}`).then(r => r.json()),
+    fetch(`/api/recommendations/${id}?count=10`).then(r => r.json()),
+  ]);
+  const loves = user.generatedTaste ? user.generatedTaste.loves : [];
+  $('taste').hidden = !user.generatedTaste;
+  if (user.generatedTaste)
+    $('taste').innerHTML = `Hidden taste of user ${id}: loves <b>${loves.join('</b> and <b>')}</b>, dislikes <b>${user.generatedTaste.dislikes}</b>. The model never saw this line. Yellow rows match it.`;
+  fill($('history'), user.history, loves);
+  fill($('recs'), recs.items, loves);
+  $('source').textContent = recs.source === 'personal'
+    ? 'Source: the trained model (personal).'
+    : 'Source: popular list. The model does not know this user yet. Add ratings, then retrain.';
+}
+
+$('pick').addEventListener('submit', e => { e.preventDefault(); show(); });
+$('next').addEventListener('click', () => { $('user').value = +$('user').value + 1; show(); });
+
+$('rate').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = { userId: +$('user').value, movieId: +$('movie').value, score: +$('score').value };
+  const res = await fetch('/api/ratings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  $('status').textContent = res.ok ? 'Rating saved. Retrain the model to use it.' : (await res.json()).error;
+  show();
+});
+
+$('retrain').addEventListener('click', async () => {
+  $('status').textContent = 'Training...';
+  const info = await fetch('/api/model/retrain', { method: 'POST' }).then(r => r.json());
+  $('status').textContent = `Model retrained on ${info.ratings} ratings. Usual mistake: ${info.testError} stars.`;
+  show();
+});
+
+fetch('/api/movies').then(r => r.json()).then(movies => {
+  $('movie').replaceChildren(...movies.map(m => new Option(`${m.title} (${m.genre})`, m.id)));
+});
+show();
+</script>
+</body>
+</html>
